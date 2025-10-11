@@ -72,7 +72,22 @@ class FullyConnectedNet(object):
         # beta2, etc. Scale parameters should be initialized to ones and shift     #
         # parameters should be initialized to zeros.                               #
         ############################################################################
-        # 
+        layer_dims = [input_dim] + list(hidden_dims) + [num_classes]
+
+        for i in range(self.num_layers):
+            w_key = f"W{i + 1}"
+            b_key = f"b{i + 1}"
+
+            self.params[w_key] = weight_scale * np.random.randn(
+                layer_dims[i], layer_dims[i + 1]
+            )
+            self.params[b_key] = np.zeros(layer_dims[i + 1])
+
+            if i < self.num_layers - 1 and (self.normalization == "batchnorm" or self.normalization == "layernorm"):
+                gamma_key = f"gamma{i + 1}"
+                beta_key = f"beta{i + 1}"
+                self.params[gamma_key] = np.ones(layer_dims[i + 1])
+                self.params[beta_key] = np.zeros(layer_dims[i + 1]) 
         ############################################################################
         #                             END OF YOUR CODE                             #
         ############################################################################
@@ -142,7 +157,39 @@ class FullyConnectedNet(object):
         # self.bn_params[1] to the forward pass for the second batch normalization #
         # layer, etc.                                                              #
         ############################################################################
-        # 
+        layer_caches = []
+        out = X
+
+        for layer_idx in range(self.num_layers - 1):
+            w = self.params[f"W{layer_idx + 1}"]
+            b = self.params[f"b{layer_idx + 1}"]
+
+            out, fc_cache = affine_forward(out, w, b)
+
+            norm_cache = None
+            if self.normalization == "batchnorm":
+                gamma = self.params[f"gamma{layer_idx + 1}"]
+                beta = self.params[f"beta{layer_idx + 1}"]
+                out, norm_cache = batchnorm_forward(
+                    out, gamma, beta, self.bn_params[layer_idx]
+                )
+            elif self.normalization == "layernorm":
+                gamma = self.params[f"gamma{layer_idx + 1}"]
+                beta = self.params[f"beta{layer_idx + 1}"]
+                out, norm_cache = layernorm_forward(
+                    out, gamma, beta, self.bn_params[layer_idx]
+                )
+
+            out, relu_cache = relu_forward(out)
+            dropout_cache = None
+            if self.use_dropout:
+                out, dropout_cache = dropout_forward(out, self.dropout_param)
+
+            layer_caches.append((fc_cache, norm_cache, relu_cache, dropout_cache))
+
+        w_last = self.params[f"W{self.num_layers}"]
+        b_last = self.params[f"b{self.num_layers}"]
+        scores, final_affine_cache = affine_forward(out, w_last, b_last)
         ############################################################################
         #                             END OF YOUR CODE                             #
         ############################################################################
@@ -165,7 +212,40 @@ class FullyConnectedNet(object):
         # automated tests, make sure that your L2 regularization includes a factor #
         # of 0.5 to simplify the expression for the gradient.                      #
         ############################################################################
-        # 
+        loss, dscores = softmax_loss(scores, y)
+
+        for layer_idx in range(1, self.num_layers + 1):
+            w_key = f"W{layer_idx}"
+            loss += 0.5 * self.reg * np.sum(self.params[w_key] ** 2)
+
+        dout, dw, db = affine_backward(dscores, final_affine_cache)
+        final_w_key = f"W{self.num_layers}"
+        final_b_key = f"b{self.num_layers}"
+        grads[final_w_key] = dw + self.reg * self.params[final_w_key]
+        grads[final_b_key] = db
+
+        for layer_idx in reversed(range(self.num_layers - 1)):
+            fc_cache, norm_cache, relu_cache, dropout_cache = layer_caches[layer_idx]
+
+            if dropout_cache is not None:
+                dout = dropout_backward(dout, dropout_cache)
+
+            dout = relu_backward(dout, relu_cache)
+
+            if self.normalization == "batchnorm":
+                dout, dgamma, dbeta = batchnorm_backward(dout, norm_cache)
+                grads[f"gamma{layer_idx + 1}"] = dgamma
+                grads[f"beta{layer_idx + 1}"] = dbeta
+            elif self.normalization == "layernorm":
+                dout, dgamma, dbeta = layernorm_backward(dout, norm_cache)
+                grads[f"gamma{layer_idx + 1}"] = dgamma
+                grads[f"beta{layer_idx + 1}"] = dbeta
+
+            dout, dw, db = affine_backward(dout, fc_cache)
+            w_key = f"W{layer_idx + 1}"
+            b_key = f"b{layer_idx + 1}"
+            grads[w_key] = dw + self.reg * self.params[w_key]
+            grads[b_key] = db
         ############################################################################
         #                             END OF YOUR CODE                             #
         ############################################################################

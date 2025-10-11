@@ -138,7 +138,14 @@ class CaptioningRNN:
         #                                                                          #
         # You also don't have to implement the backward pass.                      #
         ############################################################################
-        # 
+        if self.cell_type != "rnn":
+            raise NotImplementedError("Only vanilla RNN forward pass is implemented")
+
+        h0 = affine_forward(features, W_proj, b_proj)
+        x = word_embedding_forward(captions_in, W_embed)
+        h = rnn_forward(x, h0, Wx, Wh, b)
+        scores = temporal_affine_forward(h, W_vocab, b_vocab)
+        loss = temporal_softmax_loss(scores, captions_out, mask)
         ############################################################################
         #                             END OF YOUR CODE                             #
         ############################################################################
@@ -170,7 +177,9 @@ class CaptioningRNN:
           of captions should be the first sampled word, not the <START> token.
         """
         N = features.shape[0]
-        captions = self._null * torch.ones((N, max_length), dtype=torch.long)
+        # captions = self._null * torch.ones((N, max_length), dtype=torch.long)
+        device = features.device
+        captions = self._null * torch.ones((N, max_length), dtype=torch.long, device=device)
 
         # Unpack parameters
         W_proj, b_proj = self.params["W_proj"], self.params["b_proj"]
@@ -202,7 +211,19 @@ class CaptioningRNN:
         # NOTE: we are still working over minibatches in this function. Also if   #
         # you are using an LSTM, initialize the first cell state to zeros.        #
         ###########################################################################
-        # 
+        if self.cell_type != "rnn":
+            raise NotImplementedError("Only vanilla RNN sampling is implemented")
+
+        prev_h = affine_forward(features, W_proj, b_proj)
+        prev_words = torch.full((N,), self._start, dtype=torch.long, device=device)
+
+        for t in range(max_length):
+            word_vec = word_embedding_forward(prev_words[:, None], W_embed).squeeze(1)
+            prev_h = rnn_step_forward(word_vec, prev_h, Wx, Wh, b)
+            scores = prev_h @ W_vocab + b_vocab
+            next_words = torch.argmax(scores, dim=1)
+            captions[:, t] = next_words
+            prev_words = next_words
         ############################################################################
         #                             END OF YOUR CODE                             #
         ############################################################################
